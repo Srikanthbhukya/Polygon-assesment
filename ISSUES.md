@@ -1,209 +1,367 @@
-# Issues Analysis
+# Issues & Prioritization
 
+This review covers product behavior, backend implementation, and migration edge cases. Findings are labeled as experimentally reproduced or code-reviewed so evidence and limitations are clear.
 
-## Summary
+## 1. Product Issues
 
-| Type | Critical | High | Medium | Low | Total |
-|------|----------|------|--------|-----|-------|
-| Product Issues | 0 | 2 | 1 | 0 | 3 |
-| Code Issues | 0 | 3 | 0 | 0 | 3 |
+### P1 — Problem statement HTML is rendered as literal text
 
----
+**Problem:** HTML markup contained in the Polygon problem statement is displayed literally instead of being rendered as formatted content.
 
-## Product Issues
+**Evidence — Experimentally observed**
+- The fetched statement contains HTML markup.
+- The application displays tags as text in the problem statement and related sections.
+- The parser extracts HTML content, while the Django template applies `linebreaksbr`.
 
-### [P1] Every button re-runs the whole Polygon fetch, so each action takes minutes
+**Root cause:** `linebreaksbr` converts line breaks; it does not render embedded HTML as HTML. Content is therefore displayed as escaped text.
 
-**Severity**: High
+**Impact:** The statement is difficult to read and users see markup instead of intended formatting.
 
-**Location**: `problems/views.py::index()`, `problems/polygon_api.py::download_and_extract_package`, `get_all_test_cases`; `problems/templates/problems/index.html` (loading text)
+**Recommended improvement:** Sanitize fetched HTML using an allowlist-based sanitizer, then render the sanitized content appropriately. Do not mark untrusted Polygon content as safe without sanitization.
 
-**Description**:
-Any POST with a `problem_id` makes `index()` fetch everything again: `problem.info`, the package (`problem.packages` + `problem.package`), `problem.checker`, `problem.tests`, and, when nothing is cached, `problem.testInput` and `problem.testAnswer` for every test (1 + 2N calls). This happens again for "Create/Update problem in Database", "Migrate Test Description to Database" and "Migrate Test Cases to Cloud Storage". Some calls repeat inside one request (`problem.checker` is called twice, `problem.info` is called again inside `download_and_extract_package`). The page warns "Fetching problem data and test cases (may take 3-4 minutes)...". *(Code-read; the 3-4 minute message is in the template.)*
-
-**Impact**:
-- A user who wants to run the three migrations waits through three long, blocking requests.
-- No progress is shown, so users may refresh or double-click, and a gateway timeout can leave them unsure whether anything was saved.
-- Polygon failures and rate limits hit the user directly.
-
-**Suggested Fix**:
-Separate "fetch/preview" from "migrate". Fetch once and reuse that snapshot (the Redis snapshot already exists) for all later actions, so a migration button only does its own work. Run long operations as background jobs with a visible status (queued, running, done, failed) and disable the button while running.
-
-**Priority rationale**:
-It is the first thing every user hits on every use, and it makes every other problem more expensive (a failed 3-minute request is costly to retry). It is above P2 and P3 because the other issues only matter once a user can get through the flow at a reasonable speed.
+**Priority rationale:** This affects the core problem-viewing experience and was directly observed.
 
 ---
 
-### [P2] Re-migrating silently overwrites data, and the review step is unreliable
+### P2 — Cloud-storage migration starts without confirmation
 
-**Severity**: High
+**Problem:** The migration action can be submitted without a confirmation dialog warning the user.
 
-**Location**: `problems/views.py::index()` (`constraints = ''`, `editorial = ''`, `problem_obj.constraints = constraints`, tag handling); `problems/templates/problems/index.html` (`|linebreaksbr` on statement, input/output format, notes)
+**Evidence — Code-reviewed**
+- The form submits the `migrate_to_azure` action.
+- The submit handler displays a loading state.
+- No confirmation prompt appears before submission.
 
-**Description**:
-- `constraints` and `editorial` are hard-coded to empty strings in `index()` and written back on every update, so any value an admin entered for those fields is wiped when the problem is re-migrated.
-- The statement, input format, output format and notes are HTML fragments shown through `{{ ...|linebreaksbr }}`, which escapes tags, so the user probably sees raw HTML text rather than the rendered problem. *(Code-read; confirm in the UI.)*
-- Tags are free text with `get_or_create`, so a typo creates a new `ProblemTag` with no warning.
+**Impact:** Users can unintentionally trigger a migration, an operation that may modify or replace stored testcase files.
 
-**Impact**:
-- Curated content is lost on a routine "update", with no warning or diff.
-- Users can't check what learners will actually see before saving.
-- The tag list fills up with near-duplicates, which hurts filtering later.
+**Recommended improvement:** Add a confirmation step explaining what will happen, which problem/storage location is affected, and whether existing files may be replaced. Require explicit confirmation.
 
-**Suggested Fix**:
-Only update fields that Polygon actually provides and leave `constraints` and `editorial` untouched. Show a "what will change" summary before an update and ask for confirmation. Render the statement in a sandboxed preview. Suggest existing tags and normalize new ones.
-
-**Priority rationale**:
-It causes real data loss and wrong content reaching learners, which is worse than a confusing flow (P3). It ranks below P1 because it only affects problems that were edited by hand or re-migrated, while P1 affects every run.
+**Priority rationale:** Confirmation reduces accidental execution of an operation with potentially destructive consequences.
 
 ---
 
-### [P3] The workflow and its state are unclear: users can't tell what has been migrated
+### P2 — Copy-solution button can appear when a solution is unavailable
 
-**Severity**: Medium
+**Problem:** The copy-solution control is rendered independently of whether a main solution exists.
 
-**Location**: `problems/templates/problems/index.html` (button labels, disabled states); `problems/views.py::index()` (`migrate_to_azure` flag, 260-character truncation)
+**Evidence — Code-reviewed**
+- The copy button is outside the template condition checking `main_solution`.
+- JavaScript accesses the solution element and reads its `innerText`.
 
-**Description**:
-Migration is three separate buttons with a hidden order (problem to DB, then test cases to DB, then cloud storage); the later two are just disabled until the problem exists. "Migrate Test Description to Database" actually stores each test's input and output cut to 260 characters, while the real files go to cloud storage. The cloud button's field is still named `migrate_to_azure` although the provider is configurable. After an action the user gets one message; the page never shows what is currently in the DB or storage, or whether they are in sync with Polygon.
+**Root cause:** Rendering is not conditional on solution availability, and JavaScript does not adequately guard against a missing element.
 
-**Impact**:
-- A new user can skip or repeat steps, or assume full test cases are in the database when only truncated copies are.
-- After changing a problem on Polygon, there is no way to see whether the DB or storage is stale.
+**Impact:** Users may see a non-functional copy button. Interacting with it when the solution element is absent can produce a JavaScript error.
 
-**Suggested Fix**:
-Show one guided flow with a status panel (problem in DB and last updated, test cases in DB and count, files in storage and count, checker present). Name buttons for what they do ("Save test-case previews to DB", "Upload test files to storage") and state the 260-character limit on the page.
+**Recommended improvement:** Render the button only when a solution exists and add a defensive null check before accessing or copying its content.
 
-**Priority rationale**:
-Users can still succeed once they learn the order, and nothing is lost, so it ranks last. It is still in the top three because it affects every migration and is the main reason the tool needs a developer's help to use safely.
+**Priority rationale:** A limited but visible functional issue affecting problems without a solution.
 
 ---
 
-<!-- Three product issues, ranked from highest to lowest priority. -->
+## 2. Backend Code Issues
+
+# Issues Found During Manual Audit
+
+This document records bugs reproduced during the manual audit, including evidence, impact, root cause, and proposed fixes.
 
 ---
 
-## Code Issues
+## Issue 1: Redis Testcase Cache Invalidation Uses an Incorrect Key Prefix
 
-### [C1] One very large view does everything, with duplicated logic
+**Status:** Reproduced 
+**Severity:** Medium 
+**Area:** Redis caching / testcase cache invalidation
 
-**Severity**: High
+### Description
 
-**Location**: `problems/views.py::index()`; `problems/polygon_api.py` (Redis methods); `problems/urls.py`
+The cache invalidation logic searches for a Redis key prefix that does not match the prefix used when testcase cache keys are created. Consequently, invalidation fails to remove testcase cache entries and stale data may remain available.
 
-**Description**:
-`index()` is a single function of several hundred lines that handles four different actions through flag fields (`migrate_to_db`, `migrate_test_cases_to_db`, `migrate_to_azure`) in one POST branch, mixing request parsing, Polygon calls, database writes, cloud storage and template context. Logic is copied in several places: the "get test cases from Redis, fall back to Polygon, re-cache" block appears several times (and again in `migrate_to_cloud_storage`), the main-solution fetch appears twice, and `PolygonAPI` repeats the Redis connection setup in four methods (`delete_problem_test_case_cache`, `store_test_cases_in_redis`, `get_test_cases_from_redis`, `clear_test_cases_from_redis`). `problems/urls.py` has one route for everything. The existing tests cover the storage layer and `migrate_to_cloud_storage`, but not the view.
+### Evidence
 
-**Impact**:
-Any change (a new storage provider, a new field, a new action) means editing a function that is hard to read and test, with a high risk of breaking another branch. Bugs are fixed in one copy and left in others.
+Actual keys used this prefix:
 
-**Suggested Fix**:
-Split into one view/endpoint per action, move the logic into service functions (fetch problem, save problem, save test cases, upload test cases), and add one shared Redis client and one "get test cases" helper. Keep views thin and add tests for the services.
+```text
+polygon_migration_test_cases_639063_...
+```
 
-**Priority rationale**:
-It is the root cause of most other code problems and the biggest barrier to change, so it is first. Fixing it also makes C2 and C3 much easier to address.
+The invalidation logic searched for:
 
----
+```text
+oj_dev_with_redis_storage_test_cases_639063*
+```
 
-### [C2] Database, cloud storage and Redis are handled inconsistently, and storage updates are destructive
+Using the correct prefix manually removed the six matching keys.
 
-**Severity**: High
+### Impact
 
-**Location**: `problems/views.py::index()` (`transaction.atomic()`, `except` block); `problems/polygon_api.py::migrate_to_cloud_storage`, `delete_problem_files`
+- Cache invalidation may silently fail.
+- Stale testcase data may continue to be served.
+- Later retrieval or migration operations may use outdated cached data.
+- Operators may believe the cache has been cleared when it has not.
 
-**Description**:
-`transaction.atomic()` covers only the database. Cloud storage and Redis are changed inside the same request and "undone" by hand in the `except` block (`delete_problem_files`, `clear_test_cases_from_redis`). In `migrate_to_cloud_storage`, `storage.empty_blob(...)` deletes all existing files for the problem before uploading new ones, so a failure halfway leaves partial or no test files. The upload also happens before the rest of the request (fetch, parse, DB steps), so a later failure triggers cleanup that deletes files which had uploaded correctly. `delete_problem_files` catches and only logs its own errors, which can leave orphaned files.
+### Root Cause
 
-**Impact**:
-A failed or interrupted migration can leave a live problem without valid test files, so submissions on the platform could fail or be judged wrongly. DB, storage and cache can drift apart with no record of the real state.
+Redis key construction is not centralized and is inconsistent between cache creation/retrieval and invalidation.
 
-**Suggested Fix**:
-Run the cloud upload as its own step after the DB commit. Upload to a new versioned prefix (or temporary keys), switch over only when every file succeeds, then remove the old files. Store the result (status, file count, timestamp) in the database so the state is visible and retries are safe.
+### Proposed Fix
 
-**Priority rationale**:
-Less visible than C1, but it carries the highest production risk because it can break problems that are already live. It is second because C1 is why this logic is hard to fix cleanly.
-
----
-
-### [C3] Test-case syncing is positional, and the data model doesn't track sync state
-
-**Severity**: High
-
-**Location**: `problems/views.py::index()` (sample and test-case update loops, `test_case_count`, `slug`); `problems/models.py` (`Problem.slug`, `ProblemTestCase`, `SampleTestCase`)
-
-**Description**:
-`SampleTestCase` and `ProblemTestCase` rows are updated by list position (`if idx < len(existing_...)`), not by a stable key such as the Polygon test index, and extra old rows are never deleted. `idx` and `order` differ when a test is skipped for empty input or output, and the cloud upload uses its own numbering (`enumerate(..., start=1)`), so DB order and storage file numbers can disagree. `Problem.test_case_count` is set from `len(api.get_test_cases(...))`, which counts every Polygon test, including skipped ones. `slug = slugify(title)` is `unique=True` and is overwritten on update.
-
-**Impact**:
-After a problem changes on Polygon, the DB can hold stale or mismatched tests, and the stored count may not match what exists. Duplicate titles break migration, and a changed title changes the problem's URL.
-
-**Suggested Fix**:
-Key test cases on `(problem, polygon_test_index)`, delete rows no longer present, use one numbering scheme for both DB and storage, compute `test_case_count` from what was actually saved, and generate slugs with collision handling without changing an existing slug.
-
-**Priority rationale**:
-It produces quiet data errors that surface later and are hard to trace, but it is narrower than C1 (all changes) and C2 (live-problem breakage), so it is third.
+- Centralize Redis key construction in one helper.
+- Use the helper for cache writes, reads, and invalidation.
+- Ensure invalidation removes all keys for the requested Polygon problem.
+- Add a regression test that creates cache keys, invokes invalidation, and verifies matching keys are deleted.
 
 ---
 
-<!-- Three code issues, ranked from highest to lowest priority. -->
+## Issue 2: Cloud Migration Can Delete Existing Testcases and Complete With Missing Testcases
+
+**Status:** Reproduced — Fix Pending 
+**Severity:** High 
+**Area:** Cloud storage migration / testcase integrity
+
+### Description
+
+Migration deletes existing cloud testcase objects before validating the completeness of newly fetched testcase data. If a testcase fetch fails, its input/output may be empty. The upload loop skips the incomplete testcase but migration still reports completion, leaving cloud storage incomplete.
+
+### Reproduction
+
+- Polygon problem ID: `620749`
+- Database problem ID: `1`
+- Original testcase count: `13`
+- Original S3 object count: `26` (input/output pairs)
+
+A controlled failure was injected for testcase #3 by setting its input and output to empty strings. The other 12 testcases remained valid.
+
+### Observed Evidence
+
+The migration deleted the original objects:
+
+```text
+Deleted 26 objects for problem 1 in bucket testcase
+```
+
+It skipped testcase #3:
+
+```text
+Skipping test case #3: missing input or output. input: '', output: ''
+```
+
+It then continued and reported:
+
+```text
+Uploaded 12 test cases to cloud storage
+Completed migrate_to_cloud_storage for problem 620749
+```
+
+The resulting cloud listing contained **24 objects instead of 26**, meaning testcase #3's input and output objects were missing.
+
+### Impact
+
+- Previously valid cloud testcase data can be deleted.
+- Failed testcase retrieval can produce an incomplete migration.
+- Migration reports success despite missing testcases.
+- Downstream testing/judging may use incomplete testcase coverage.
+- Operators may not notice the data loss.
+
+### Root Cause
+
+Existing cloud data is deleted before the newly retrieved testcase data is validated. Incomplete testcase entries are skipped instead of aborting migration.
+
+### Intended Fix
+
+**Validate all testcase data before deleting any existing cloud data.**
+
+1. Validate every testcase has non-empty input and output.
+2. Collect the indices of invalid testcases.
+3. If any are invalid, log a clear error with the problem ID and testcase indices, then abort by raising an exception.
+4. Do not delete or modify existing cloud data if validation fails.
+5. Only delete and upload after validation succeeds.
+
+Validation should be placed **before**:
+
+```python
+storage.empty_blob(container_name, problem_id_for_naming)
+```
+
+Suggested validation:
+
+```python
+invalid_test_cases = []
+
+for idx, test in enumerate(test_cases, start=1):
+    input_data = test.get("input")
+    output_data = test.get("output")
+
+    if not input_data or not output_data:
+        invalid_test_cases.append(idx)
+
+if invalid_test_cases:
+    error_message = (
+        f"Migration aborted for problem {problem_id}: "
+        f"invalid test cases {invalid_test_cases}. "
+        "Existing cloud data was preserved."
+    )
+
+    logger.error(error_message)
+    raise ValueError(error_message)
+```
+
+### Regression Tests Required
+
+For a simulated testcase with missing input/output, verify:
+
+- Migration aborts with a clear error.
+- Existing cloud objects are not deleted.
+- Existing cloud testcase data remains unchanged.
+- Migration does not report successful completion.
+
+Also verify that migration succeeds with valid testcase data.
 
 ---
 
-## Edge Case Analysis
+## Audit Summary
 
-*(All answers below are from reading the code; I have not tested them unless stated.)*
+| # | Issue | Status | Severity |
+|---|---|---|---|
+| 1 | Redis cache invalidation uses incorrect key prefix | Reproduced | Medium |
+| 2 | Migration deletes existing data and silently skips failed testcases | Reproduced — Fix Pending | High |
 
-### Q1
+**Note:** Issue #2 has been reproduced with a controlled failure. The intended validation-before-deletion fix has been identified but not yet implemented or regression-tested.---
 
-> A Polygon problem has 0 sample test cases but 15 regular test cases. What happens when you migrate this problem?
+### P2 — Polygon API requests do not specify explicit timeouts
 
-**Action discussed:** all three migrations in order: "Create/Update problem in Database", "Migrate Test Description to Database", "Migrate Test Cases to Cloud Storage".
-**Basis:** code-read, not tested.
+**Problem:** HTTP requests to Polygon are made without explicit connection and read timeouts.
 
-The migration succeeds with no error. In "Create/Update problem in Database", `sample_tests` is an empty list, so no `SampleTestCase` rows are created (and any existing sample rows from an earlier migration are left in place, not removed). "Migrate Test Description to Database" saves all 15 tests as `ProblemTestCase` rows with `is_sample=False`, and the cloud upload writes 15 input/output pairs (`01` to `15` and `.a`). `test_case_count` is 15. The result is a valid problem with no examples to show learners on its page, and nothing warns the user about that.
+**Evidence — Code-reviewed:** The API client uses `requests.post(...)` for Polygon operations without passing a `timeout` argument. The package-download request follows the same pattern.
 
-### Q2
+**Root cause:** The client relies on default HTTP behavior rather than enforcing an application-level timeout policy.
 
-> A problem is migrated with 20 test cases. Later, the problem setter removes 8 test cases on Polygon (now 12 remain). The problem is re-migrated. What happens?
+**Impact:** If Polygon or the network becomes unresponsive, a request may remain blocked for an extended period, delaying the user request and occupying server resources.
 
-**Action discussed:** re-running "Create/Update problem in Database", "Migrate Test Description to Database", and "Migrate Test Cases to Cloud Storage".
-**Basis:** code-read, not tested.
+**Recommended improvement:** Specify explicit connection and read timeouts for every external HTTP request. Handle timeout exceptions separately and provide meaningful user-facing errors. Retry only operations for which retrying is safe.
 
-- `Problem.test_case_count` is updated to 12.
-- `ProblemTestCase`: the first 12 existing rows are overwritten by position; rows 13 to 20 are never deleted, so the DB still holds 20 rows, 8 of them stale.
-- Cloud storage: `empty_blob` deletes the old files and 12 new pairs are uploaded, so storage is correct (`01` to `12`).
-- Result: storage and the `test_case_count` say 12, but the test-case table still has 20 rows. If the Redis cache from an earlier fetch (30-minute TTL) is still present, the migration buttons use it instead of Polygon, so re-fetching first matters.
+Example:
 
-### Q3
+```python
+response = requests.post(
+    url,
+    data=post_params,
+    timeout=(5, 15),
+)
+```
 
-> Two different Polygon problems have the exact same title: "Two Sum". You migrate the first one successfully. Then you try to migrate the second one. What happens?
-
-**Action discussed:** "Create/Update problem in Database" for the second problem.
-**Basis:** code-read, not tested.
-
-The second problem has a different `polygon_id`, so `index()` creates a new `Problem` with `slug = slugify("Two Sum")`, the same as the first. `Problem.slug` is `unique=True`, so the insert raises an integrity error inside `transaction.atomic()`. The `except` block catches it, the transaction is rolled back, and the user sees "Migration failed and all changes have been rolled back. Reason: ..." followed by the raw database error text. Nothing is saved. The user has no way to fix this in the tool and would have to rename the problem on Polygon. A different capitalization such as "two sum" produces the same slug and fails the same way.
-
-### Q4
-
-> When test cases are saved to the database via "Migrate Test Cases to DB", some data is intentionally discarded. What data is lost? Why might this cause problems?
-
-**Action discussed:** "Migrate Test Description to Database" (the button the task calls "Migrate Test Cases to DB"; code: `migrate_test_cases_to_db` branch of `index()`).
-**Basis:** code-read, not tested.
-
-- **Truncation:** only the first 260 characters of each input and output are stored in `ProblemTestCase`.
-- **Trailing whitespace:** `.rstrip()` is applied to input and output (also for sample test cases), removing trailing newlines and spaces.
-- **Skipped tests:** a test with an empty input or output is skipped entirely, so it gets no row.
-- **Polygon metadata:** the Polygon test index and the `manual` flag are not stored; order is assigned by position.
-
-Why it matters: the DB copy of large tests is cut mid-line, so it can't be used to re-run or verify a solution, and it differs from the full copy in cloud storage (which is not truncated or stripped). Stripping whitespace can matter for exact-match checkers. Skipping tests with empty output silently drops valid cases. Anyone who later treats the database as the source of truth would get incomplete data.
+**Priority rationale:** Reliability issue involving an external dependency; timeouts make request behavior more predictable.
 
 ---
 
-## Notes
+## 3. Edge Case Analysis
 
-- Unused imports in `problems/views.py` (`BeautifulSoup`, `settings`, `cache`); a linter (ruff/flake8) would catch these.
-- `PolygonAPI._make_request` has an `expect_json` branch that can never return text in its `except` path (dead code).
-- `users/views.py::login_view` logs out an already-authenticated visitor who opens the login page.
-- Raw exception text is shown to the user in the error box, which can expose database details.
-- The server compiles checker source code fetched from Polygon with `g++`; it is only compiled, not run, but the build environment should be isolated.
-- The cloud field name `migrate_to_azure` and the docstrings still refer to Azure, which is misleading now that the provider is configurable.
+The following are code-reviewed conclusions unless explicitly noted as experimentally tested.
+
+### 3.1 A Polygon problem has zero sample cases and 15 regular test cases
+
+**Action:** Click **Migrate Test Cases to DB**.
+
+**Expected behavior — Code-reviewed**
+- The sample-test list is created by filtering fetched testcases for sample cases.
+- With zero samples, the sample migration loop has no records to process.
+- The regular testcase migration loop still processes the 15 fetched test cases.
+- Those cases are persisted as regular `ProblemTestCase` records.
+- The migration can still reach its success-message path.
+
+**Why:** Sample and regular testcase handling are separate. An empty sample list does not prevent the regular testcase loop from executing.
+
+**Caveat:** If sample rows already existed from an earlier migration, the reviewed implementation does not appear to remove those old rows simply because the new source has zero samples.
+
+**Verification status:** Code-reviewed; not independently reproduced as a dedicated runtime test.
+
+---
+
+### 3.2 A problem previously had 20 test cases, but Polygon now has 12
+
+**Action:** Run **Migrate Test Cases to DB** again for the same Polygon problem.
+
+**Expected behavior — Code-reviewed**
+- The migration obtains the current 12 testcase records.
+- It loads the existing database records.
+- It updates the records corresponding to the first 12 incoming cases.
+- The migration loop does not clean up the remaining existing records.
+- The eight records no longer present in Polygon may remain in the database.
+- The migration may still report success.
+
+**Why:** The implementation updates or creates incoming rows but does not reconcile the persisted set against the incoming source list.
+
+**Potential database state:** The database may still contain 20 rows: 12 updated rows and eight stale records from the previous migration.
+
+**Recommended improvement:** Reconcile using stable testcase identifiers. Remove or mark records no longer present after a successful fetch and validation.
+
+**Verification status:** Code-reviewed. The attempted runtime experiment was inconclusive; this should not be presented as experimentally confirmed.
+
+---
+
+### 3.3 Two different Polygon problems have the same title: “Two Sum”
+
+**Action:** Migrate the first problem to the database, then fetch a second problem with the same title but a different Polygon ID and attempt to migrate it.
+
+**Expected behavior — Code-reviewed, with model-constraint caveat**
+- Existing-problem lookup is based on Polygon ID, so a different Polygon ID is treated as a different source problem.
+- The slug is generated from the title using slugification.
+- Both titles can therefore produce the same slug, such as `two-sum`.
+- The reviewed view does not appear to add a collision-safe suffix.
+
+**Possible outcomes**
+- If the model enforces unique slugs, the second creation may fail with a uniqueness error.
+- If slugs are not unique, both records may be created with the same slug, potentially causing ambiguous URL resolution or navigation.
+
+The exact outcome depends on the `Problem` model's slug constraints and URL lookup logic.
+
+**Recommended improvement:** Use Polygon ID as the unique source identity and enforce uniqueness at the database level. Generate collision-safe slugs and ensure URL resolution uses a unique identifier.
+
+**Verification status:** Code-reviewed. The exact database outcome requires checking model constraints and reproducing the scenario.
+
+---
+
+### 3.4 What data is intentionally discarded during “Migrate Test Cases to DB,” and why can it cause problems?
+
+**Action:** Click **Migrate Test Cases to DB**.
+
+**Data discarded or not persisted — Code-reviewed**
+1. **Input content after 260 characters:** Input is truncated before persistence.
+2. **Output content after 260 characters:** Output is truncated before persistence.
+3. **Trailing whitespace:** Input and output are passed through `rstrip()` before storage.
+4. **Original Polygon testcase index:** The source index is available in fetched data but is not persisted as a stable identity field in the reviewed path.
+5. **Additional testcase metadata:** Fields such as `manual` are not persisted in the reviewed database migration path.
+
+Full testcase content is handled separately through cache/object-storage migration, so database records should not be treated as authoritative complete testcase files.
+
+**Why this can cause problems**
+- Consumers of the database may receive incomplete inputs and outputs.
+- The database alone cannot reconstruct testcase contents after truncation.
+- Losing the original source index makes it harder to identify cases after insertion, deletion, or reordering.
+- Removing trailing whitespace can alter content where exact whitespace is meaningful.
+- Omitted metadata reduces traceability and the ability to distinguish testcase types or source characteristics.
+
+**Recommended improvement:** Persist a stable source testcase identifier and relevant metadata. If the database intentionally stores previews, make truncation explicit using fields such as `is_truncated`, original length, and source identifier. If full content is required from the database, store complete content or maintain a reliable reference to the full object-storage file.
+
+**Verification status:** Code-reviewed.
+
+---
+
+## 4. Recommended Engineering Order
+
+| Rank | Finding | Priority | Recommended action |
+|---|---|---|---|
+| 1 | Cloud migration deletes old files before replacement uploads succeed | P1 | Stage new files, validate, switch, then clean up old files |
+| 2 | Problem statement HTML renders literally | P1 | Sanitize and safely render supported HTML |
+| 3 | Testcase migration leaves stale records | P2 | Reconcile by stable source identifiers |
+| 4 | Polygon API requests lack explicit timeouts | P2 | Add connection/read timeouts and timeout handling |
+| 5 | Cloud migration has no confirmation | P2 | Add explicit warning and confirmation |
+| 6 | Copy-solution button may appear without a solution | P2 | Conditionally render and add defensive JS checks |
+
+## 5. Scope and Verification Notes
+
+- The cloud-storage data-loss issue was experimentally reproduced using a controlled failure after existing files were deleted and before replacement uploads began.
+- Literal HTML rendering was observed in the application.
+- Missing migration confirmation, copy-button condition, testcase reconciliation behavior, and missing API timeouts were identified through code review.
+- The stale testcase runtime experiment was inconclusive; that finding is presented as a code-reviewed conclusion rather than a reproduced result.
+- The edge cases are primarily code-reading conclusions. Exact behavior may depend on model constraints, existing database state, and the runtime migration path.
+- The duplicate-slug scenario requires verification of the `Problem` model's slug uniqueness constraint and URL lookup behavior before asserting the exact outcome.
