@@ -218,14 +218,7 @@ Also verify that migration succeeds with valid testcase data.
 
 ---
 
-## Audit Summary
 
-| # | Issue | Status | Severity |
-|---|---|---|---|
-| 1 | Redis cache invalidation uses incorrect key prefix | Reproduced | Medium |
-| 2 | Migration deletes existing data and silently skips failed testcases | Reproduced — Fix Pending | High |
-
-**Note:** Issue #2 has been reproduced with a controlled failure. The intended validation-before-deletion fix has been identified but not yet implemented or regression-tested.---
 
 ### P2 — Polygon API requests do not specify explicit timeouts
 
