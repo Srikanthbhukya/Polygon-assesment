@@ -2,63 +2,8 @@
 
 This review covers product behavior, backend implementation, and migration edge cases. Findings are labeled as experimentally reproduced or code-reviewed so evidence and limitations are clear.
 
-## 1. Product Issues
 
-### P1 — Problem statement HTML is rendered as literal text
-
-**Problem:** HTML markup contained in the Polygon problem statement is displayed literally instead of being rendered as formatted content.
-
-**Evidence — Experimentally observed**
-- The fetched statement contains HTML markup.
-- The application displays tags as text in the problem statement and related sections.
-- The parser extracts HTML content, while the Django template applies `linebreaksbr`.
-
-**Root cause:** `linebreaksbr` converts line breaks; it does not render embedded HTML as HTML. Content is therefore displayed as escaped text.
-
-**Impact:** The statement is difficult to read and users see markup instead of intended formatting.
-
-**Recommended improvement:** Sanitize fetched HTML using an allowlist-based sanitizer, then render the sanitized content appropriately. Do not mark untrusted Polygon content as safe without sanitization.
-
-**Priority rationale:** This affects the core problem-viewing experience and was directly observed.
-
----
-
-### P2 — Cloud-storage migration starts without confirmation
-
-**Problem:** The migration action can be submitted without a confirmation dialog warning the user.
-
-**Evidence — Code-reviewed**
-- The form submits the `migrate_to_azure` action.
-- The submit handler displays a loading state.
-- No confirmation prompt appears before submission.
-
-**Impact:** Users can unintentionally trigger a migration, an operation that may modify or replace stored testcase files.
-
-**Recommended improvement:** Add a confirmation step explaining what will happen, which problem/storage location is affected, and whether existing files may be replaced. Require explicit confirmation.
-
-**Priority rationale:** Confirmation reduces accidental execution of an operation with potentially destructive consequences.
-
----
-
-### P2 — Copy-solution button can appear when a solution is unavailable
-
-**Problem:** The copy-solution control is rendered independently of whether a main solution exists.
-
-**Evidence — Code-reviewed**
-- The copy button is outside the template condition checking `main_solution`.
-- JavaScript accesses the solution element and reads its `innerText`.
-
-**Root cause:** Rendering is not conditional on solution availability, and JavaScript does not adequately guard against a missing element.
-
-**Impact:** Users may see a non-functional copy button. Interacting with it when the solution element is absent can produce a JavaScript error.
-
-**Recommended improvement:** Render the button only when a solution exists and add a defensive null check before accessing or copying its content.
-
-**Priority rationale:** A limited but visible functional issue affecting problems without a solution.
-
----
-
-## 2. Backend Code Issues
+ 1. Backend Code Issues
 
 # Issues Found During Manual Audit
 
@@ -246,6 +191,64 @@ response = requests.post(
 
 ---
 
+
+## 2. Product Issues
+
+### P1 — Problem statement HTML is rendered as literal text
+
+**Problem:** HTML markup contained in the Polygon problem statement is displayed literally instead of being rendered as formatted content.
+
+**Evidence — Experimentally observed**
+- The fetched statement contains HTML markup.
+- The application displays tags as text in the problem statement and related sections.
+- The parser extracts HTML content, while the Django template applies `linebreaksbr`.
+
+**Root cause:** `linebreaksbr` converts line breaks; it does not render embedded HTML as HTML. Content is therefore displayed as escaped text.
+
+**Impact:** The statement is difficult to read and users see markup instead of intended formatting.
+
+**Recommended improvement:** Sanitize fetched HTML using an allowlist-based sanitizer, then render the sanitized content appropriately. Do not mark untrusted Polygon content as safe without sanitization.
+
+**Priority rationale:** This affects the core problem-viewing experience and was directly observed.
+
+---
+
+### P2 — Cloud-storage migration starts without confirmation
+
+**Problem:** The migration action can be submitted without a confirmation dialog warning the user.
+
+**Evidence — Code-reviewed**
+- The form submits the `migrate_to_azure` action.
+- The submit handler displays a loading state.
+- No confirmation prompt appears before submission.
+
+**Impact:** Users can unintentionally trigger a migration, an operation that may modify or replace stored testcase files.
+
+**Recommended improvement:** Add a confirmation step explaining what will happen, which problem/storage location is affected, and whether existing files may be replaced. Require explicit confirmation.
+
+**Priority rationale:** Confirmation reduces accidental execution of an operation with potentially destructive consequences.
+
+---
+
+### P2 — Copy-solution button can appear when a solution is unavailable
+
+**Problem:** The copy-solution control is rendered independently of whether a main solution exists.
+
+**Evidence — Code-reviewed**
+- The copy button is outside the template condition checking `main_solution`.
+- JavaScript accesses the solution element and reads its `innerText`.
+
+**Root cause:** Rendering is not conditional on solution availability, and JavaScript does not adequately guard against a missing element.
+
+**Impact:** Users may see a non-functional copy button. Interacting with it when the solution element is absent can produce a JavaScript error.
+
+**Recommended improvement:** Render the button only when a solution exists and add a defensive null check before accessing or copying its content.
+
+**Priority rationale:** A limited but visible functional issue affecting problems without a solution.
+
+---
+
+##
 ## 3. Edge Case Analysis
 
 The following are code-reviewed conclusions unless explicitly noted as experimentally tested.
