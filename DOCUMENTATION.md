@@ -210,8 +210,7 @@ A success alert stating that test-case descriptions were migrated to the databas
 
 # 5. Uploading Test Cases to Cloud Storage (Supabase Storage)
 
-> **Storage clarification:** The cloud storage used for the project was Supabase Storage accessed through its S3-compatible interface. Supabase Storage is not AWS S3. The uploaded ZIP snapshot contains Azure-specific code (`problems/AzureTestcase.py` and Azure calls in `polygon_api.py`), so those implementation details are described as they appear in the snapshot, while the storage platform used is identified as Supabase.
-
+> **Storage clarification:** The cloud storage used for the project was Supabase Storage accessed through its S3-compatible interface. Supabase Storage is not AWS S3. 
 ## Browser action
 The user clicks the cloud-storage migration action on a problem. The POST contains:
 - `problem_id`
