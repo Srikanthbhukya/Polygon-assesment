@@ -5,9 +5,6 @@ This review covers product behavior, backend implementation, and migration edge 
 
 ## 1. Backend Code Issues
 
-# Issues Found During Manual Audit
-
-This document records bugs reproduced during the manual audit, including evidence, impact, root cause, and proposed fixes.
 
 ---
 
