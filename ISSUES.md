@@ -316,8 +316,8 @@ The exact outcome depends on the `Problem` model's slug constraints and URL look
 **Action:** Click **Migrate Test Cases to DB**.
 
 **Data discarded or not persisted — Code-reviewed**
-1. **Input content after 260 characters:** Input is truncated before persistence.
-2. **Output content after 260 characters:** Output is truncated before persistence.
+1. **Input content after 50 characters:** Input is truncated before persistence.
+2. **Output content after 50 characters:** Output is truncated before persistence.
 3. **Trailing whitespace:** Input and output are passed through `rstrip()` before storage.
 4. **Original Polygon testcase index:** The source index is available in fetched data but is not persisted as a stable identity field in the reviewed path.
 5. **Additional testcase metadata:** Fields such as `manual` are not persisted in the reviewed database migration path.
