@@ -265,7 +265,7 @@ The following are code-reviewed conclusions unless explicitly noted as experimen
 
 **Caveat:** If sample rows already existed from an earlier migration, the reviewed implementation does not appear to remove those old rows simply because the new source has zero samples.
 
-**Verification status:** Code-reviewed; not independently reproduced as a dedicated runtime test.
+
 
 ---
 
@@ -287,7 +287,6 @@ The following are code-reviewed conclusions unless explicitly noted as experimen
 
 **Recommended improvement:** Reconcile using stable testcase identifiers. Remove or mark records no longer present after a successful fetch and validation.
 
-**Verification status:** Code-reviewed. The attempted runtime experiment was inconclusive; this should not be presented as experimentally confirmed.
 
 ---
 
@@ -309,7 +308,6 @@ The exact outcome depends on the `Problem` model's slug constraints and URL look
 
 **Recommended improvement:** Use Polygon ID as the unique source identity and enforce uniqueness at the database level. Generate collision-safe slugs and ensure URL resolution uses a unique identifier.
 
-**Verification status:** Code-reviewed. The exact database outcome requires checking model constraints and reproducing the scenario.
 
 ---
 
@@ -335,7 +333,7 @@ Full testcase content is handled separately through cache/object-storage migrati
 
 **Recommended improvement:** Persist a stable source testcase identifier and relevant metadata. If the database intentionally stores previews, make truncation explicit using fields such as `is_truncated`, original length, and source identifier. If full content is required from the database, store complete content or maintain a reliable reference to the full object-storage file.
 
-**Verification status:** Code-reviewed.
+
 
 ---
 
