@@ -12,7 +12,7 @@ This document traces the five main user flows through the actual Django implemen
 - **Polygon integration:** `problems/polygon_api.py` → `PolygonAPI`
 - **Database:** PostgreSQL, configured through environment variables in `PolygonMigration/PolygonMigration/settings.py`
 - **Test-case cache:** Redis, accessed from `PolygonAPI`
-- **Cloud storage:** Supabase Storage using its S3-compatible storage interface (the uploaded source snapshot contains Azure-specific implementation files, so the code snapshot and the described deployed/used storage setup differ)
+- **Cloud storage:** Supabase Storage using its S3-compatible storage interface 
 - **Models:** `Problem`, `ProblemTag`, `SampleTestCase`, and `ProblemTestCase` in `problems/models.py`; custom `User` in `users/models.py`
 
 The main problem-migration UI is served at `/`. The `problems` URL configuration maps the root path to `views.index`. This is a server-rendered Django template application; the migration actions are POSTs to the same root view rather than separate REST endpoints.
